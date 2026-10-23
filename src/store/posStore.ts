@@ -1,6 +1,12 @@
 import { create } from 'zustand';
 import { Product, CartItem, Client, PaymentMethod } from '@/types';
 import { initialClients } from '@/lib/mock-data';
+import {
+  isWalkInClient,
+  calculateLoyaltyDiscount,
+  calculateCartSubtotal,
+} from '@/lib/loyalty';
+import { WALKIN_CLIENT_ID, WALKIN_LOYALTY_CODE } from '@/lib/constants';
 
 interface PosState {
   cart: CartItem[];
@@ -47,9 +53,25 @@ interface PosState {
   getItemCount: () => number;
 }
 
+/** Resolve the default walk-in client from the initialClients array */
+const getDefaultWalkIn = (): Client => {
+  return (
+    initialClients.find(
+      (c) => c.id === WALKIN_CLIENT_ID || c.loyaltyCode === WALKIN_LOYALTY_CODE
+    ) || initialClients[0]
+  );
+};
+
+/** Compute auto-loyalty discount and return a partial state update if applicable */
+const loyaltyUpdate = (client: Client, cart: CartItem[]): Partial<PosState> => {
+  if (isWalkInClient(client)) return {};
+  const disc = calculateLoyaltyDiscount(client, cart);
+  return disc > 0 ? { globalDiscount: disc } : {};
+};
+
 export const usePosStore = create<PosState>((set, get) => ({
   cart: [],
-  selectedClient: initialClients[3] || initialClients[0], // Walk-in client default
+  selectedClient: getDefaultWalkIn(),
   globalDiscount: 0,
   paymentMethod: 'cash',
   notes: '',
@@ -62,7 +84,7 @@ export const usePosStore = create<PosState>((set, get) => ({
   toggleTva: () => set((state) => ({ isTvaEnabled: !state.isTvaEnabled })),
 
   addToCart: (product: Product, quantity = 1) => {
-    const { cart } = get();
+    const { cart, selectedClient } = get();
     if (product.quantitySellable <= 0) {
       return { success: false, message: `"${product.name}" is completely out of stock!` };
     }
@@ -77,9 +99,11 @@ export const usePosStore = create<PosState>((set, get) => ({
           message: `Cannot add more. Sellable stock limit reached (${product.quantitySellable} units max).`,
         };
       }
-      const updatedCart = [...cart];
-      updatedCart[existingIndex].quantity += quantity;
-      set({ cart: updatedCart });
+      // Immutable update: spread both array AND the item object
+      const updatedCart = cart.map((item, i) =>
+        i === existingIndex ? { ...item, quantity: item.quantity + quantity } : item
+      );
+      set({ cart: updatedCart, ...loyaltyUpdate(selectedClient, updatedCart) });
       return { success: true };
     } else {
       if (quantity > product.quantitySellable) {
@@ -97,13 +121,14 @@ export const usePosStore = create<PosState>((set, get) => ({
         discountType: 'percentage',
         taxRate: product.taxRate || 20,
       };
-      set({ cart: [...cart, newItem] });
+      const updatedCart = [...cart, newItem];
+      set({ cart: updatedCart, ...loyaltyUpdate(selectedClient, updatedCart) });
       return { success: true };
     }
   },
 
   updateItemQuantity: (productId: string, delta: number) => {
-    const { cart } = get();
+    const { cart, selectedClient } = get();
     const index = cart.findIndex((item) => item.product.id === productId);
     if (index === -1) return false;
 
@@ -119,14 +144,16 @@ export const usePosStore = create<PosState>((set, get) => ({
       return false;
     }
 
-    const updatedCart = [...cart];
-    updatedCart[index].quantity = newQty;
-    set({ cart: updatedCart });
+    // Immutable update
+    const updatedCart = cart.map((item, i) =>
+      i === index ? { ...item, quantity: newQty } : item
+    );
+    set({ cart: updatedCart, ...loyaltyUpdate(selectedClient, updatedCart) });
     return true;
   },
 
   setItemQuantity: (productId: string, quantity: number) => {
-    const { cart } = get();
+    const { cart, selectedClient } = get();
     const index = cart.findIndex((item) => item.product.id === productId);
     if (index === -1) return false;
 
@@ -140,9 +167,11 @@ export const usePosStore = create<PosState>((set, get) => ({
       return false;
     }
 
-    const updatedCart = [...cart];
-    updatedCart[index].quantity = quantity;
-    set({ cart: updatedCart });
+    // Immutable update
+    const updatedCart = cart.map((item, i) =>
+      i === index ? { ...item, quantity } : item
+    );
+    set({ cart: updatedCart, ...loyaltyUpdate(selectedClient, updatedCart) });
     return true;
   },
 
@@ -161,10 +190,12 @@ export const usePosStore = create<PosState>((set, get) => ({
       return false;
     }
 
-    const updatedCart = [...cart];
-    updatedCart[index].unitPrice = Math.max(0, newPrice);
-    updatedCart[index].isPriceOverridden = true;
-    set({ cart: updatedCart });
+    // Immutable update
+    const updatedCart = cart.map((item, i) =>
+      i === index ? { ...item, unitPrice: Math.max(0, newPrice), isPriceOverridden: true } : item
+    );
+    const { selectedClient } = get();
+    set({ cart: updatedCart, ...loyaltyUpdate(selectedClient, updatedCart) });
     return true;
   },
 
@@ -173,27 +204,38 @@ export const usePosStore = create<PosState>((set, get) => ({
     const index = cart.findIndex((item) => item.product.id === productId);
     if (index === -1) return;
 
-    const updatedCart = [...cart];
-    updatedCart[index].discount = Math.max(0, discount);
-    updatedCart[index].discountType = discountType;
-    set({ cart: updatedCart });
+    // Immutable update
+    const updatedCart = cart.map((item, i) =>
+      i === index ? { ...item, discount: Math.max(0, discount), discountType } : item
+    );
+    const { selectedClient } = get();
+    set({ cart: updatedCart, ...loyaltyUpdate(selectedClient, updatedCart) });
   },
 
   removeFromCart: (productId: string) => {
-    const { cart } = get();
-    set({ cart: cart.filter((item) => item.product.id !== productId) });
+    const { cart, selectedClient } = get();
+    const updatedCart = cart.filter((item) => item.product.id !== productId);
+    set({ cart: updatedCart, ...loyaltyUpdate(selectedClient, updatedCart) });
   },
 
   clearCart: () => {
     set({
       cart: [],
+      selectedClient: getDefaultWalkIn(),
       globalDiscount: 0,
       notes: '',
       isCheckingOut: false,
     });
   },
 
-  setSelectedClient: (client: Client) => set({ selectedClient: client }),
+  setSelectedClient: (client: Client) => {
+    const { cart } = get();
+    const autoDiscount = calculateLoyaltyDiscount(client, cart);
+    set({
+      selectedClient: client,
+      globalDiscount: autoDiscount,
+    });
+  },
   setGlobalDiscount: (discount: number) => set({ globalDiscount: Math.max(0, discount) }),
   setPaymentMethod: (method: PaymentMethod) => set({ paymentMethod: method }),
   setNotes: (notes: string) => set({ notes }),
@@ -211,9 +253,12 @@ export const usePosStore = create<PosState>((set, get) => ({
     if (pinActionPending.type === 'price_override' && pinActionPending.newPrice !== undefined) {
       const index = cart.findIndex((item) => item.product.id === pinActionPending.productId);
       if (index !== -1) {
-        const updatedCart = [...cart];
-        updatedCart[index].unitPrice = Math.max(0, pinActionPending.newPrice);
-        updatedCart[index].isPriceOverridden = true;
+        // Immutable update
+        const updatedCart = cart.map((item, i) =>
+          i === index
+            ? { ...item, unitPrice: Math.max(0, pinActionPending.newPrice!), isPriceOverridden: true }
+            : item
+        );
         set({ cart: updatedCart });
       }
     }
@@ -222,17 +267,7 @@ export const usePosStore = create<PosState>((set, get) => ({
 
   getSubtotal: () => {
     const { cart } = get();
-    return cart.reduce((acc, item) => {
-      let itemTotal = item.unitPrice * item.quantity;
-      if (item.discount > 0) {
-        if (item.discountType === 'percentage') {
-          itemTotal -= (itemTotal * item.discount) / 100;
-        } else {
-          itemTotal -= Math.min(itemTotal, item.discount);
-        }
-      }
-      return acc + Math.max(0, itemTotal);
-    }, 0);
+    return calculateCartSubtotal(cart);
   },
 
   getItemDiscountTotal: () => {
@@ -274,3 +309,6 @@ export const usePosStore = create<PosState>((set, get) => ({
     return cart.reduce((acc, item) => acc + item.quantity, 0);
   },
 }));
+
+// Re-export loyalty utilities for consumers that imported from posStore
+export { calculateLoyaltyRate, calculateLoyaltyDiscount } from '@/lib/loyalty';

@@ -45,6 +45,9 @@ export interface Client {
   address?: string | null;
   taxNumber?: string | null;
   balance: number;
+  loyaltyCode?: string | null;
+  totalVisits?: number;
+  loyaltyTier?: 'Standard' | 'Silver' | 'Gold' | 'VIP';
   createdAt: string;
 }
 

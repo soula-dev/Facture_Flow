@@ -30,19 +30,17 @@ import {
   Flame,
   UserCheck,
 } from 'lucide-react';
-import {
-  AreaChart,
-  Area,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-  Cell,
-  Legend,
-} from 'recharts';
+import dynamic from 'next/dynamic';
+
+// Code-split heavy Recharts library so initial dashboard page shell loads instantly
+const DashboardCharts = dynamic(() => import('@/components/DashboardCharts'), {
+  ssr: false,
+  loading: () => (
+    <div className="p-6 rounded-3xl bg-zinc-900/60 border border-zinc-800/80 shadow-xl h-[376px] animate-pulse flex items-center justify-center">
+      <div className="w-8 h-8 rounded-full border-2 border-indigo-500/20 border-t-indigo-500 animate-spin" />
+    </div>
+  ),
+});
 import {
   AnalyticsSummary,
   AnalyticsTimeframe,
@@ -55,8 +53,9 @@ import { useAuthStore } from '@/store/authStore';
 import { useI18nStore } from '@/store/i18nStore';
 
 export default function DashboardPage() {
-  const { currentUser } = useAuthStore();
-  const { t, formatCurrency } = useI18nStore();
+  const currentUser = useAuthStore((s) => s.currentUser);
+  const t = useI18nStore((s) => s.t);
+  const formatCurrency = useI18nStore((s) => s.formatCurrency);
 
   const [timeframe, setTimeframe] = useState<AnalyticsTimeframe>('daily');
   const [analytics, setAnalytics] = useState<AnalyticsSummary | null>(null);
@@ -69,28 +68,17 @@ export default function DashboardPage() {
   const fetchDashboardData = async (selectedTimeframe = timeframe) => {
     try {
       setIsRefreshing(true);
-      const headers = { 'x-user-id': currentUser.id };
-      const [analyticsRes, facturesRes, productsRes, auditsRes] = await Promise.all([
-        fetch(`/api/analytics?timeframe=${selectedTimeframe}&userId=${currentUser.id}`, { headers }),
-        fetch('/api/factures'),
-        fetch('/api/products'),
-        fetch(`/api/audit-logs?userId=${currentUser.id}`, { headers }),
-      ]);
+      const res = await fetch(`/api/dashboard?timeframe=${selectedTimeframe}&userId=${currentUser.id}`, {
+        headers: { 'x-user-id': currentUser.id },
+      });
+      const data = await res.json();
 
-      const analyticsData = await analyticsRes.json();
-      const facturesData = await facturesRes.json();
-      const productsData = await productsRes.json();
-      const auditsData = await auditsRes.json();
-
-      if (analyticsData.success) setAnalytics(analyticsData.analytics);
-      if (facturesData.success) setRecentFactures(facturesData.factures.slice(0, 5));
-      if (productsData.success) {
-        const low = productsData.products.filter(
-          (p: Product) => p.quantitySellable <= p.minStockThreshold
-        );
-        setLowStockProducts(low);
+      if (data.success) {
+        if (data.analytics) setAnalytics(data.analytics);
+        if (data.recentFactures) setRecentFactures(data.recentFactures);
+        if (data.lowStockProducts) setLowStockProducts(data.lowStockProducts);
+        if (data.recentAudits) setRecentAudits(data.recentAudits);
       }
-      if (auditsData.success) setRecentAudits(auditsData.logs.slice(0, 5));
     } catch (err) {
       console.error('Failed to load dashboard data', err);
     } finally {
@@ -274,7 +262,7 @@ export default function DashboardPage() {
                 ) : (
                   <span className="flex items-center gap-0.5 font-bold text-emerald-400">
                     <ArrowUpRight className="w-3.5 h-3.5" />
-                    +{analytics?.yoySalesGrowth || 32.4}% YoY
+                    +{analytics?.yoySalesGrowth ?? 0}% YoY
                   </span>
                 )}
                 <span className="text-zinc-500 text-[11px]">
@@ -384,130 +372,13 @@ export default function DashboardPage() {
       {/* ================= SECTION 2: CHARTS & FINANCIAL VELOCITY ================= */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Main Dynamic Chart (2 cols) */}
-        <div className="lg:col-span-2 p-6 rounded-3xl bg-zinc-900/60 border border-zinc-800/80 shadow-xl backdrop-blur-md">
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-6">
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-base font-bold text-white flex items-center gap-2">
-                  {timeframe === 'daily' && <Clock className="w-4 h-4 text-indigo-400" />}
-                  {timeframe === 'monthly' && <Calendar className="w-4 h-4 text-indigo-400" />}
-                  {timeframe === 'yearly' && <TrendingUp className="w-4 h-4 text-indigo-400" />}
-                  {timeframe === 'daily'
-                    ? t.dashboard.hourlyVelocity
-                    : timeframe === 'monthly'
-                    ? t.dashboard.monthlyPerformance
-                    : t.dashboard.yoyComparison}
-                </h2>
-              </div>
-              <p className="text-xs text-zinc-400 mt-0.5">
-                {timeframe === 'daily'
-                  ? t.dashboard.hourlySubtitle
-                  : timeframe === 'monthly'
-                  ? 'Historique financier sur les 6 derniers mois avec TVA déduite'
-                  : 'Comparaison pluriannuelle du chiffre d’affaires et de la valorisation des stocks'}
-              </p>
-            </div>
-
-            {/* Quick Status Tag */}
-            <span className="px-3 py-1 rounded-full text-[11px] font-mono font-bold bg-indigo-500/10 text-indigo-300 border border-indigo-500/20">
-              {timeframe.toUpperCase()} MODE
-            </span>
-          </div>
-
-          <div className="h-72 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              {timeframe === 'daily' ? (
-                /* Daily Hourly Sales Velocity Bar Chart */
-                <BarChart data={analytics?.hourlySalesVelocity || []}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#27272a" vertical={false} />
-                  <XAxis dataKey="hour" stroke="#71717a" fontSize={11} tickLine={false} />
-                  <YAxis stroke="#71717a" fontSize={11} tickLine={false} tickFormatter={(v) => `${v} DZD`} />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: '#18181b',
-                      borderColor: '#27272a',
-                      borderRadius: '1rem',
-                      fontSize: '12px',
-                    }}
-                    formatter={(val: any) => [formatCurrency(Number(val) || 0), 'Ventes']}
-                    labelFormatter={(label) => `Créneau : ${label}`}
-                  />
-                  <Bar dataKey="revenue" radius={[6, 6, 0, 0]}>
-                    {(analytics?.hourlySalesVelocity || []).map((entry, index) => (
-                      <Cell
-                        key={`cell-${index}`}
-                        fill={entry.revenue > 1500 ? '#6366f1' : entry.revenue > 0 ? '#818cf8' : '#27272a'}
-                      />
-                    ))}
-                  </Bar>
-                </BarChart>
-              ) : timeframe === 'monthly' ? (
-                /* Monthly Revenue vs Cost Area Chart */
-                <AreaChart data={analytics?.monthlyTrends || []}>
-                  <defs>
-                    <linearGradient id="colorRev" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#6366f1" stopOpacity={0.4} />
-                      <stop offset="95%" stopColor="#6366f1" stopOpacity={0} />
-                    </linearGradient>
-                    <linearGradient id="colorNet" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#10b981" stopOpacity={0.4} />
-                      <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#27272a" vertical={false} />
-                  <XAxis dataKey="month" stroke="#71717a" fontSize={11} tickLine={false} />
-                  <YAxis stroke="#71717a" fontSize={11} tickLine={false} tickFormatter={(v) => `${v / 1000}k`} />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: '#18181b',
-                      borderColor: '#27272a',
-                      borderRadius: '1rem',
-                      fontSize: '12px',
-                    }}
-                    formatter={(val: any) => [formatCurrency(Number(val) || 0)]}
-                  />
-                  <Legend />
-                  <Area
-                    type="monotone"
-                    name="Chiffre d’Affaires"
-                    dataKey="revenue"
-                    stroke="#6366f1"
-                    strokeWidth={2.5}
-                    fillOpacity={1}
-                    fill="urlColorRev"
-                  />
-                  <Area
-                    type="monotone"
-                    name="Bénéfice Net"
-                    dataKey="netProfit"
-                    stroke="#10b981"
-                    strokeWidth={2.5}
-                    fillOpacity={1}
-                    fill="urlColorNet"
-                  />
-                </AreaChart>
-              ) : (
-                /* Yearly Comparison Bar Chart */
-                <BarChart data={analytics?.yearlyComparison || []}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#27272a" vertical={false} />
-                  <XAxis dataKey="year" stroke="#71717a" fontSize={11} tickLine={false} />
-                  <YAxis stroke="#71717a" fontSize={11} tickLine={false} tickFormatter={(v) => `${v / 1000}k`} />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: '#18181b',
-                      borderColor: '#27272a',
-                      borderRadius: '1rem',
-                      fontSize: '12px',
-                    }}
-                    formatter={(val: any) => [formatCurrency(Number(val) || 0)]}
-                  />
-                  <Legend />
-                  <Bar name="Chiffre d’Affaires" dataKey="turnover" fill="#6366f1" radius={[6, 6, 0, 0]} />
-                  <Bar name="Valorisation Stock" dataKey="retailValuation" fill="#a855f7" radius={[6, 6, 0, 0]} />
-                </BarChart>
-              )}
-            </ResponsiveContainer>
-          </div>
+        <div className="lg:col-span-2">
+          <DashboardCharts
+            timeframe={timeframe}
+            analytics={analytics}
+            t={t}
+            formatCurrency={formatCurrency}
+          />
         </div>
 
         {/* Payment Methods Breakdown Widget (1 col) */}

@@ -1,12 +1,14 @@
 import { create } from 'zustand';
 import { User, UserRole } from '@/types';
 import { initialUsers } from '@/lib/mock-data';
+import { isCredentialValidForRole } from '@/lib/constants';
 
 interface AuthState {
   currentUser: User;
   users: User[];
   setUserRole: (role: UserRole) => void;
   setUser: (user: User) => void;
+  hydrateStoredUser: () => void;
   authenticateRoleChange: (
     targetRole: UserRole,
     credential: string
@@ -19,25 +21,21 @@ interface AuthState {
 
 const STORAGE_KEY = 'factureflow_active_user';
 
-// Helper to get initial stored user safely in SSR
-const getInitialUser = (): User => {
-  if (typeof window !== 'undefined') {
-    try {
-      const stored = localStorage.getItem(STORAGE_KEY);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (parsed && parsed.role) return parsed;
-      }
-    } catch (e) {
-      console.warn('Failed to parse stored user from localStorage');
-    }
-  }
-  return initialUsers[1]; // Default to Manager (Alex Vance)
-};
-
 export const useAuthStore = create<AuthState>((set, get) => ({
   currentUser: initialUsers[1],
   users: initialUsers,
+
+  hydrateStoredUser: () => {
+    if (typeof window !== 'undefined') {
+      try {
+        const stored = localStorage.getItem(STORAGE_KEY);
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          if (parsed && parsed.role) set({ currentUser: parsed });
+        }
+      } catch (e) {}
+    }
+  },
 
   setUserRole: (role: UserRole) => {
     const matched = get().users.find((u) => u.role === role) || {
@@ -90,10 +88,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       // Offline fallback verification
       const user = get().users.find((u) => u.role === targetRole);
       const isDefaultValid =
-        (targetRole === 'admin' && (trimmed === 'admin123' || trimmed === '1111' || trimmed === '1234')) ||
-        (targetRole === 'manager' && (trimmed === 'manager123' || trimmed === '2222' || trimmed === '9999')) ||
-        (targetRole === 'cashier' && (trimmed === 'cashier123' || trimmed === '3333' || trimmed === '0000')) ||
-        (targetRole === 'stocker' && (trimmed === 'stocker123' || trimmed === '4444'));
+        (user?.pinCode && user.pinCode === trimmed) ||
+        (user?.password && user.password === trimmed) ||
+        isCredentialValidForRole(targetRole, trimmed);
 
       if (user && isDefaultValid) {
         get().setUser(user);

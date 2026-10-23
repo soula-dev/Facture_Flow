@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Lock,
   CheckCircle2,
+  Menu,
 } from 'lucide-react';
 import { useAuthStore } from '@/store/authStore';
 import { useThemeStore } from '@/store/themeStore';
@@ -18,18 +19,22 @@ import { LanguageSwitcher } from './LanguageSwitcher';
 
 interface HeaderProps {
   onOpenCommandPalette: () => void;
+  onOpenMobileMenu?: () => void;
   title?: string;
   breadcrumbs?: string[];
 }
 
 export const Header: React.FC<HeaderProps> = ({
   onOpenCommandPalette,
+  onOpenMobileMenu,
   title,
   breadcrumbs = ['FactureFlow', 'Dashboard'],
 }) => {
-  const { currentUser } = useAuthStore();
-  const { isDarkMode, toggleTheme } = useThemeStore();
-  const { t, isRTL } = useI18nStore();
+  const currentUser = useAuthStore((s) => s.currentUser);
+  const isDarkMode = useThemeStore((s) => s.isDarkMode);
+  const toggleTheme = useThemeStore((s) => s.toggleTheme);
+  const t = useI18nStore((s) => s.t);
+  const isRTL = useI18nStore((s) => s.isRTL);
 
   const [authModalTarget, setAuthModalTarget] = useState<UserRole | null>(null);
   const [successToast, setSuccessToast] = useState<string | null>(null);
@@ -60,45 +65,58 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <>
-      <header className="h-16 border-b border-zinc-200 dark:border-zinc-800/80 bg-white/80 dark:bg-zinc-950/80 backdrop-blur-md px-6 flex items-center justify-between sticky top-0 z-30 transition-colors">
-        {/* Breadcrumbs */}
-        <div className="flex items-center gap-2 text-xs">
-          {breadcrumbs.map((crumb, idx) => (
-            <React.Fragment key={crumb}>
-              {idx > 0 && (
-                <ChevronRight
-                  className={`w-3.5 h-3.5 text-zinc-400 ${isRTL ? 'rotate-180' : ''}`}
-                />
-              )}
-              <span
-                className={
-                  idx === breadcrumbs.length - 1
-                    ? 'font-semibold text-zinc-900 dark:text-zinc-100'
-                    : 'text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300'
-                }
-              >
-                {crumb}
-              </span>
-            </React.Fragment>
-          ))}
+      <header className="h-16 border-b border-zinc-200 dark:border-zinc-800/80 bg-white/80 dark:bg-zinc-950/80 backdrop-blur-md px-3 sm:px-6 flex items-center justify-between sticky top-0 z-30 transition-colors">
+        {/* Left Side: Mobile Hamburger & Breadcrumbs */}
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          {onOpenMobileMenu && (
+            <button
+              onClick={onOpenMobileMenu}
+              className="lg:hidden p-2 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl border border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition"
+              aria-label="Open navigation menu"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+          )}
+
+          <div className="flex items-center gap-1.5 sm:gap-2 text-xs truncate">
+            {breadcrumbs.map((crumb, idx) => (
+              <React.Fragment key={crumb}>
+                {idx > 0 && (
+                  <ChevronRight
+                    className={`w-3.5 h-3.5 text-zinc-400 shrink-0 ${isRTL ? 'rotate-180' : ''}`}
+                  />
+                )}
+                <span
+                  className={`truncate ${
+                    idx === breadcrumbs.length - 1
+                      ? 'font-semibold text-zinc-900 dark:text-zinc-100'
+                      : 'hidden sm:inline text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300'
+                  }`}
+                >
+                  {crumb}
+                </span>
+              </React.Fragment>
+            ))}
+          </div>
         </div>
 
         {/* Right Controls */}
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-1.5 sm:gap-2.5">
           {/* Command Palette Trigger */}
           <button
             onClick={onOpenCommandPalette}
-            className="hidden md:flex items-center gap-3 px-3 py-1.5 bg-zinc-100 dark:bg-zinc-900 hover:bg-zinc-200 dark:hover:bg-zinc-800 border border-zinc-200 dark:border-zinc-800 rounded-xl text-xs text-zinc-500 dark:text-zinc-400 transition"
+            className="flex items-center gap-2 px-2.5 sm:px-3 py-1.5 min-h-[40px] bg-zinc-100 dark:bg-zinc-900 hover:bg-zinc-200 dark:hover:bg-zinc-800 border border-zinc-200 dark:border-zinc-800 rounded-xl text-xs text-zinc-500 dark:text-zinc-400 transition"
+            title="Search (Ctrl+K)"
           >
             <Search className="w-3.5 h-3.5" />
-            <span>{t.header.search}</span>
-            <kbd className="px-1.5 py-0.5 text-[10px] font-mono bg-zinc-200 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 rounded text-zinc-600 dark:text-zinc-300">
+            <span className="hidden md:inline">{t.header.search}</span>
+            <kbd className="hidden md:inline px-1.5 py-0.5 text-[10px] font-mono bg-zinc-200 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 rounded text-zinc-600 dark:text-zinc-300">
               Ctrl+K
             </kbd>
           </button>
 
-          {/* Role Switcher Bar */}
-          <div className="flex items-center bg-zinc-100 dark:bg-zinc-900 p-1 rounded-xl border border-zinc-200 dark:border-zinc-800 shadow-inner">
+          {/* Role Switcher Bar: Responsive on mobile as compact dropdown or icons */}
+          <div className="hidden sm:flex items-center bg-zinc-100 dark:bg-zinc-900 p-1 rounded-xl border border-zinc-200 dark:border-zinc-800 shadow-inner">
             {(['admin', 'manager', 'cashier', 'stocker'] as UserRole[]).map((role) => {
               const isActive = currentUser.role === role;
               return (
@@ -130,8 +148,9 @@ export const Header: React.FC<HeaderProps> = ({
           {/* Dark / Light Mode Toggle */}
           <button
             onClick={toggleTheme}
-            className="p-2 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-900 hover:bg-zinc-200 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-300 transition"
+            className="p-2 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-900 hover:bg-zinc-200 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-300 transition"
             title={t.header.toggleTheme}
+            aria-label="Toggle theme"
           >
             {isDarkMode ? (
               <Sun className="w-4 h-4 text-amber-400" />
@@ -141,14 +160,14 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
 
           {/* User Profile Badge */}
-          <div className="flex items-center gap-2.5 ps-2 border-s border-zinc-200 dark:border-zinc-800">
-            <div className="w-8 h-8 rounded-full bg-linear-to-tr from-indigo-600 to-violet-500 text-white flex items-center justify-center font-bold text-xs shadow-md shadow-indigo-500/20">
+          <div className="flex items-center gap-2 ps-1 sm:ps-2 border-s border-zinc-200 dark:border-zinc-800">
+            <div className="w-8 h-8 rounded-full bg-linear-to-tr from-indigo-600 to-violet-500 text-white flex items-center justify-center font-bold text-xs shadow-md shadow-indigo-500/20 shrink-0">
               {currentUser.fullName
                 .split(' ')
                 .map((n) => n[0])
                 .join('')}
             </div>
-            <div className="hidden lg:block text-start">
+            <div className="hidden xl:block text-start">
               <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 leading-none">
                 {currentUser.fullName}
               </p>

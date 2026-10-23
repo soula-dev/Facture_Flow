@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 
+// Real-time zero-data analytics handler
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);

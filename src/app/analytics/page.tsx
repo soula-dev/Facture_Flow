@@ -9,20 +9,22 @@ import {
   CheckCircle2,
   Clock,
 } from 'lucide-react';
-import {
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-} from 'recharts';
+import dynamic from 'next/dynamic';
 import { AnalyticsSummary, DailyStockSnapshot } from '@/types';
 import { useI18nStore } from '@/store/i18nStore';
 
+// Code-split heavy Recharts library
+const AnalyticsCategoryChart = dynamic(
+  () => import('@/components/AnalyticsCategoryChart'),
+  {
+    ssr: false,
+    loading: () => <div className="h-72 w-full animate-pulse bg-zinc-100 dark:bg-zinc-800 rounded-xl" />,
+  }
+);
+
 export default function AnalyticsPage() {
-  const { t, formatCurrency } = useI18nStore();
+  const t = useI18nStore((s) => s.t);
+  const formatCurrency = useI18nStore((s) => s.formatCurrency);
   const [analytics, setAnalytics] = useState<AnalyticsSummary | null>(null);
   const [snapshots, setSnapshots] = useState<DailyStockSnapshot[]>([]);
   const [isTriggeringSnapshot, setIsTriggeringSnapshot] = useState(false);
@@ -111,7 +113,7 @@ export default function AnalyticsPage() {
           <span className="text-xs font-semibold text-zinc-500">{t.analytics.retailValuation}</span>
           <div className="mt-2 flex items-center justify-between">
             <h3 className="text-2xl font-black font-mono text-zinc-900 dark:text-white">
-              {formatCurrency(analytics?.totalRetailValuation || 124350)}
+              {formatCurrency(analytics?.totalRetailValuation ?? 0)}
             </h3>
             <div className="w-9 h-9 rounded-xl bg-indigo-500/10 text-indigo-500 flex items-center justify-center">
               <DollarSign className="w-4 h-4" />
@@ -125,7 +127,7 @@ export default function AnalyticsPage() {
           <span className="text-xs font-semibold text-zinc-500">{t.analytics.costValuation}</span>
           <div className="mt-2 flex items-center justify-between">
             <h3 className="text-2xl font-black font-mono text-zinc-900 dark:text-white">
-              {formatCurrency(analytics?.totalInventoryCost || 92840)}
+              {formatCurrency(analytics?.totalInventoryCost ?? 0)}
             </h3>
             <div className="w-9 h-9 rounded-xl bg-purple-500/10 text-purple-500 flex items-center justify-center">
               <Boxes className="w-4 h-4" />
@@ -139,10 +141,10 @@ export default function AnalyticsPage() {
           <span className="text-xs font-semibold text-zinc-500">{t.analytics.profitMargin}</span>
           <div className="mt-2 flex items-center justify-between">
             <h3 className="text-2xl font-black font-mono text-emerald-600 dark:text-emerald-400">
-              {formatCurrency(analytics?.unrealizedProfit || 31510)}
+              {formatCurrency(analytics?.unrealizedProfit ?? 0)}
             </h3>
             <span className="px-2 py-1 rounded-lg bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-bold text-xs">
-              {analytics?.unrealizedProfitMargin || 25.3}%
+              {analytics?.unrealizedProfitMargin ?? 0}%
             </span>
           </div>
           <p className="text-[11px] text-zinc-400 mt-1 font-mono">{t.analytics.unrealizedProfit}</p>
@@ -167,7 +169,7 @@ export default function AnalyticsPage() {
             <div className="flex items-center gap-2">
               <span className="text-2xl font-black text-emerald-400 flex items-center">
                 <ArrowUpRight className="w-5 h-5" />
-                +{analytics?.yoyValuationGrowth || 24.5}%
+                +{analytics?.yoyValuationGrowth ?? 0}%
               </span>
             </div>
             <p className="text-[10px] text-zinc-500 mt-1">{t.dashboard.valuationTrend}</p>
@@ -178,7 +180,7 @@ export default function AnalyticsPage() {
             <div className="flex items-center gap-2">
               <span className="text-2xl font-black text-emerald-400 flex items-center">
                 <ArrowUpRight className="w-5 h-5" />
-                +{analytics?.yoyStockGrowth || 18.2}%
+                +{analytics?.yoyStockGrowth ?? 0}%
               </span>
             </div>
             <p className="text-[10px] text-zinc-500 mt-1">{t.inventory.qtyAvailable}</p>
@@ -189,7 +191,7 @@ export default function AnalyticsPage() {
             <div className="flex items-center gap-2">
               <span className="text-2xl font-black text-indigo-400 flex items-center">
                 <ArrowUpRight className="w-5 h-5" />
-                +{analytics?.yoySalesGrowth || 32.4}%
+                +{analytics?.yoySalesGrowth ?? 0}%
               </span>
             </div>
             <p className="text-[10px] text-zinc-500 mt-1">{t.dashboard.todaySales}</p>
@@ -218,26 +220,7 @@ export default function AnalyticsPage() {
           </div>
         </div>
 
-        <div className="h-72 w-full">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={categoryChartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#27272a" vertical={false} />
-              <XAxis dataKey="name" stroke="#71717a" fontSize={11} />
-              <YAxis stroke="#71717a" fontSize={11} tickFormatter={(v) => `${v / 1000}k`} />
-              <Tooltip
-                contentStyle={{
-                  backgroundColor: '#18181b',
-                  borderColor: '#3f3f46',
-                  borderRadius: '0.75rem',
-                  color: '#fff',
-                  fontSize: '12px',
-                }}
-              />
-              <Bar dataKey="retail" fill="#6366f1" radius={[6, 6, 0, 0]} />
-              <Bar dataKey="cost" fill="#a855f7" radius={[6, 6, 0, 0]} />
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
+        <AnalyticsCategoryChart data={categoryChartData} />
       </div>
 
       {/* Midnight Historical Snapshots Table */}
@@ -264,7 +247,14 @@ export default function AnalyticsPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800/60">
-              {snapshots.map((snap) => (
+              {snapshots.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-8 text-center text-zinc-500 font-medium">
+                    No snapshot records found (0 data)
+                  </td>
+                </tr>
+              ) : (
+                snapshots.map((snap) => (
                 <tr
                   key={snap.id}
                   className="hover:bg-zinc-50 dark:hover:bg-zinc-800/30 transition-colors"
@@ -288,8 +278,9 @@ export default function AnalyticsPage() {
                     {new Date(snap.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                   </td>
                 </tr>
-              ))}
-            </tbody>
+              ))
+            )}
+          </tbody>
           </table>
         </div>
       </div>

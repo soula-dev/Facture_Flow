@@ -9,14 +9,17 @@
     "lint": "next lint",
     "prisma:generate": "prisma generate",
     "prisma:push": "prisma db push",
-    "prisma:seed": "node prisma/seed.js"
+    "db:clean": "node scripts/wipe-database.mjs"
   },
   "dependencies": {
     "@prisma/client": "^5.21.1",
     "@supabase/supabase-js": "^2.117.2",
+    "@zxing/browser": "^0.2.1",
+    "@zxing/library": "^0.23.0",
     "canvas-confetti": "^1.9.3",
     "clsx": "^2.1.1",
     "framer-motion": "^14.0.0",
+    "html5-qrcode": "^2.3.8",
     "lucide-react": "^0.453.0",
     "next": "^14.2.15",
     "next-intl": "^4.14.9",

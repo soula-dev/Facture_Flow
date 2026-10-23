@@ -28,6 +28,13 @@ import {
   initialDailySnapshots,
 } from './mock-data';
 import { supabase } from './supabase';
+import { isCredentialValidForRole } from './constants';
+import { getNextLoyaltyTier } from './loyalty';
+
+/** Log Supabase background sync errors instead of silently swallowing them */
+const logSyncError = (table: string) => ({ error }: { error: any }) => {
+  if (error) console.error(`[Supabase sync] ${table}:`, error.message || error);
+};
 
 // Singleton persistent database with live Supabase synchronization
 class FactureFlowDatabase {
@@ -49,9 +56,22 @@ class FactureFlowDatabase {
     this.syncFromSupabase().catch(() => {});
   }
 
+  public resetToZeroData(): void {
+    this.categories = [];
+    this.products = [];
+    this.clients = [...initialClients];
+    this.factures = [];
+    this.creditNotes = [];
+    this.damagedLogs = [];
+    this.auditLogs = [];
+    this.dailySnapshots = [];
+    this.suppliers = [];
+    this.purchaseOrders = [];
+  }
+
   // ================= SUPABASE SYNC =================
-  public async syncFromSupabase(): Promise<void> {
-    if (this.isSyncing) return;
+  public async syncFromSupabase(force = false): Promise<void> {
+    if (this.isSyncing && !force) return;
     this.isSyncing = true;
     try {
       const [
@@ -70,20 +90,20 @@ class FactureFlowDatabase {
         purchaseOrdersRes,
         purchaseOrderItemsRes,
       ] = await Promise.all([
-        supabase.from('users').select('*'),
-        supabase.from('categories').select('*'),
-        supabase.from('products').select('*'),
-        supabase.from('clients').select('*'),
-        supabase.from('factures').select('*'),
-        supabase.from('facture_items').select('*'),
-        supabase.from('credit_notes').select('*'),
-        supabase.from('credit_note_items').select('*'),
-        supabase.from('damaged_stock_logs').select('*'),
-        supabase.from('audit_logs').select('*'),
-        supabase.from('daily_stock_snapshots').select('*'),
-        supabase.from('suppliers').select('*'),
-        supabase.from('purchase_orders').select('*'),
-        supabase.from('purchase_order_items').select('*'),
+        supabase.from('users').select('id, full_name, email, password_hash, password, pin_code, role, created_at'),
+        supabase.from('categories').select('id, name, description'),
+        supabase.from('products').select('id, sku, barcode, name, category_id, unit_cost, selling_price, quantity_sellable, quantity_damaged, min_stock_threshold, tax_rate, image_url, created_at, updated_at'),
+        supabase.from('clients').select('id, name, phone, email, address, tax_number, balance, loyalty_code, total_visits, loyalty_tier, created_at'),
+        supabase.from('factures').select('id, invoice_number, client_id, user_id, subtotal, discount_amount, tax_amount, total_amount, has_tva, status, payment_method, notes, created_at'),
+        supabase.from('facture_items').select('id, facture_id, product_id, quantity, unit_cost, unit_price, discount, total_price'),
+        supabase.from('credit_notes').select('id, credit_note_number, facture_id, client_id, approved_by_user_id, total_refund_amount, reason, created_at'),
+        supabase.from('credit_note_items').select('id, credit_note_id, product_id, quantity_returned, unit_refund_price, restock_destination, total_refund'),
+        supabase.from('damaged_stock_logs').select('id, product_id, user_id, quantity_written_off, cost_loss_value, reason, notes, created_at'),
+        supabase.from('audit_logs').select('id, user_id, action, entity_type, entity_id, old_values, new_values, ip_address, created_at'),
+        supabase.from('daily_stock_snapshots').select('id, snapshot_date, total_items_count, total_stock_qty, total_cost_valuation, total_retail_valuation, created_at'),
+        supabase.from('suppliers').select('id, name, contact_person, phone, email, address, nif, nis, payment_terms, notes, created_at'),
+        supabase.from('purchase_orders').select('id, po_number, supplier_id, invoice_reference, total_amount, status, notes, created_at, received_at'),
+        supabase.from('purchase_order_items').select('id, purchase_order_id, product_id, quantity_ordered, quantity_received, unit_cost, total_cost'),
       ]);
 
       if (usersRes.data && usersRes.data.length > 0) {
@@ -107,7 +127,7 @@ class FactureFlowDatabase {
         this.users = merged;
       }
 
-      if (categoriesRes.data && categoriesRes.data.length > 0) {
+      if (Array.isArray(categoriesRes.data)) {
         this.categories = categoriesRes.data.map((c: any) => ({
           id: c.id,
           name: c.name,
@@ -115,7 +135,7 @@ class FactureFlowDatabase {
         }));
       }
 
-      if (productsRes.data && productsRes.data.length > 0) {
+      if (Array.isArray(productsRes.data)) {
         this.products = productsRes.data.map((p: any) => ({
           id: p.id,
           sku: p.sku,
@@ -134,20 +154,39 @@ class FactureFlowDatabase {
         }));
       }
 
-      if (clientsRes.data && clientsRes.data.length > 0) {
-        this.clients = clientsRes.data.map((c: any) => ({
-          id: c.id,
-          name: c.name,
-          phone: c.phone,
-          email: c.email,
-          address: c.address,
-          taxNumber: c.tax_number,
-          balance: Number(c.balance) || 0,
-          createdAt: c.created_at,
-        }));
+      if (Array.isArray(clientsRes.data)) {
+        this.clients = clientsRes.data.map((c: any) => {
+          const isWalkinName = c.name?.toLowerCase().includes('walk-in') || c.name?.toLowerCase().includes('comptoir') || c.id === 'client-walkin' || c.loyalty_code === 'WALK-IN';
+          const mockMatch = initialClients.find((m) => m.name.toLowerCase() === c.name.toLowerCase());
+          const code = c.loyalty_code || (isWalkinName ? 'WALK-IN' : mockMatch?.loyaltyCode || null);
+          const visits = c.total_visits !== null && c.total_visits !== undefined && Number(c.total_visits) > 0 
+            ? Number(c.total_visits) 
+            : (mockMatch?.totalVisits ?? 0);
+          const tier = c.loyalty_tier || mockMatch?.loyaltyTier || (visits >= 50 ? 'VIP' : visits >= 20 ? 'Gold' : visits >= 5 ? 'Silver' : 'Standard');
+
+          return {
+            id: c.id,
+            name: c.name,
+            phone: c.phone || mockMatch?.phone || null,
+            email: c.email,
+            address: c.address,
+            taxNumber: c.tax_number,
+            balance: Number(c.balance) || 0,
+            loyaltyCode: code,
+            totalVisits: visits,
+            loyaltyTier: tier as any,
+            createdAt: c.created_at,
+          };
+        });
+
+        // Always guarantee Default Walk-in Customer is available
+        if (!this.clients.some((c) => c.id === 'client-walkin' || c.loyaltyCode === 'WALK-IN')) {
+          const walkin = initialClients.find((c) => c.id === 'client-walkin' || c.loyaltyCode === 'WALK-IN') || initialClients[0];
+          if (walkin) this.clients.unshift(walkin);
+        }
       }
 
-      if (facturesRes.data && facturesRes.data.length > 0) {
+      if (Array.isArray(facturesRes.data)) {
         const items = factureItemsRes.data || [];
         this.factures = facturesRes.data.map((f: any) => ({
           id: f.id,
@@ -179,7 +218,7 @@ class FactureFlowDatabase {
         }));
       }
 
-      if (creditNotesRes.data && creditNotesRes.data.length > 0) {
+      if (Array.isArray(creditNotesRes.data)) {
         const cItems = creditNoteItemsRes.data || [];
         this.creditNotes = creditNotesRes.data.map((cn: any) => ({
           id: cn.id,
@@ -205,7 +244,7 @@ class FactureFlowDatabase {
         }));
       }
 
-      if (damagedLogsRes.data && damagedLogsRes.data.length > 0) {
+      if (Array.isArray(damagedLogsRes.data)) {
         this.damagedLogs = damagedLogsRes.data.map((d: any) => ({
           id: d.id,
           productId: d.product_id,
@@ -219,7 +258,7 @@ class FactureFlowDatabase {
         }));
       }
 
-      if (auditLogsRes.data && auditLogsRes.data.length > 0) {
+      if (Array.isArray(auditLogsRes.data)) {
         this.auditLogs = auditLogsRes.data.map((a: any) => ({
           id: a.id,
           userId: a.user_id,
@@ -233,7 +272,7 @@ class FactureFlowDatabase {
         }));
       }
 
-      if (snapshotsRes.data && snapshotsRes.data.length > 0) {
+      if (Array.isArray(snapshotsRes.data)) {
         this.dailySnapshots = snapshotsRes.data.map((s: any) => ({
           id: s.id,
           snapshotDate: s.snapshot_date,
@@ -245,7 +284,7 @@ class FactureFlowDatabase {
         }));
       }
 
-      if (suppliersRes.data && suppliersRes.data.length > 0) {
+      if (Array.isArray(suppliersRes.data)) {
         this.suppliers = suppliersRes.data.map((s: any) => ({
           id: s.id,
           name: s.name,
@@ -261,7 +300,7 @@ class FactureFlowDatabase {
         }));
       }
 
-      if (purchaseOrdersRes.data && purchaseOrdersRes.data.length > 0) {
+      if (Array.isArray(purchaseOrdersRes.data)) {
         const poItems = purchaseOrderItemsRes.data || [];
         this.purchaseOrders = purchaseOrdersRes.data.map((po: any) => ({
           id: po.id,
@@ -347,10 +386,7 @@ class FactureFlowDatabase {
       (u) =>
         u.pinCode === trimmed ||
         u.password === trimmed ||
-        (u.role === 'admin' && (trimmed === 'admin123' || trimmed === '1111' || trimmed === '1234')) ||
-        (u.role === 'manager' && (trimmed === 'manager123' || trimmed === '2222' || trimmed === '9999')) ||
-        (u.role === 'cashier' && (trimmed === 'cashier123' || trimmed === '3333' || trimmed === '0000')) ||
-        (u.role === 'stocker' && (trimmed === 'stocker123' || trimmed === '4444'))
+        isCredentialValidForRole(u.role, trimmed)
     );
 
     if (!matchedUser) {
@@ -381,16 +417,21 @@ class FactureFlowDatabase {
     const isValid =
       (user.pinCode && user.pinCode === trimmed) ||
       (user.password && user.password === trimmed) ||
-      (targetRole === 'admin' && (trimmed === 'admin123' || trimmed === '1111' || trimmed === '1234')) ||
-      (targetRole === 'manager' && (trimmed === 'manager123' || trimmed === '2222' || trimmed === '9999')) ||
-      (targetRole === 'cashier' && (trimmed === 'cashier123' || trimmed === '3333' || trimmed === '0000')) ||
-      (targetRole === 'stocker' && (trimmed === 'stocker123' || trimmed === '4444'));
+      isCredentialValidForRole(targetRole, trimmed);
 
     if (!isValid) {
       return { success: false, message: `Incorrect Password or PIN for ${targetRole.toUpperCase()}` };
     }
 
     return { success: true, user };
+  }
+
+  public getUserById(id: string): User | undefined {
+    return this.users.find((u) => u.id === id);
+  }
+
+  public getClientById(id: string): Client | undefined {
+    return this.clients.find((c) => c.id === id);
   }
 
   // ================= CATEGORIES =================
@@ -433,9 +474,11 @@ class FactureFlowDatabase {
           (p.barcode && p.barcode.toLowerCase().includes(q))
       );
     }
+    // O(1) Category lookup Map to avoid nested O(N*M) iteration
+    const catMap = new Map(this.categories.map((c) => [c.id, c]));
     return list.map((p) => ({
       ...p,
-      category: this.categories.find((c) => c.id === p.categoryId) || null,
+      category: (p.categoryId ? catMap.get(p.categoryId) : null) || null,
     }));
   }
 
@@ -545,24 +588,47 @@ class FactureFlowDatabase {
     return updatedProduct;
   }
 
+  // ── O(1) Lookup Map builders (rebuilt lazily, amortized) ──────────
+  private _clientMap(): Map<string, Client> {
+    return new Map(this.clients.map((c) => [c.id, c]));
+  }
+  private _userMap(): Map<string, User> {
+    return new Map(this.users.map((u) => [u.id, u]));
+  }
+  private _creditNotesByFacture(): Map<string, CreditNote[]> {
+    const map = new Map<string, CreditNote[]>();
+    for (const cn of this.creditNotes) {
+      const list = map.get(cn.factureId) || [];
+      list.push(cn);
+      map.set(cn.factureId, list);
+    }
+    return map;
+  }
+
   // ================= FACTURES (INVOICES) & POS =================
   public getFactures(): Facture[] {
+    const clientMap = this._clientMap();
+    const userMap = this._userMap();
+    const cnMap = this._creditNotesByFacture();
     return this.factures.map((f) => ({
       ...f,
-      client: this.clients.find((c) => c.id === f.clientId) || null,
-      user: this.users.find((u) => u.id === f.userId) || null,
-      creditNotes: this.creditNotes.filter((cn) => cn.factureId === f.id),
+      client: (f.clientId ? clientMap.get(f.clientId) : null) || null,
+      user: (f.userId ? userMap.get(f.userId) : null) || null,
+      creditNotes: cnMap.get(f.id) || [],
     }));
   }
 
   public getFactureById(id: string): Facture | undefined {
     const f = this.factures.find((fac) => fac.id === id || fac.invoiceNumber === id);
     if (!f) return undefined;
+    const clientMap = this._clientMap();
+    const userMap = this._userMap();
+    const cnMap = this._creditNotesByFacture();
     return {
       ...f,
-      client: this.clients.find((c) => c.id === f.clientId) || null,
-      user: this.users.find((u) => u.id === f.userId) || null,
-      creditNotes: this.creditNotes.filter((cn) => cn.factureId === f.id),
+      client: (f.clientId ? clientMap.get(f.clientId) : null) || null,
+      user: (f.userId ? userMap.get(f.userId) : null) || null,
+      creditNotes: cnMap.get(f.id) || [],
     };
   }
 
@@ -637,6 +703,25 @@ class FactureFlowDatabase {
           oldValues: { quantitySellable: prevQty },
           newValues: { quantitySellable: newQty, deducted: item.quantity, invoiceNumber },
         });
+      }
+    }
+
+    // Auto-increment client completed visits & loyalty milestones (if not walk-in)
+    if (newFacture.clientId && newFacture.clientId !== 'client-walkin') {
+      const cIdx = this.clients.findIndex((c) => c.id === newFacture.clientId);
+      if (cIdx !== -1) {
+        const currentVisits = this.clients[cIdx].totalVisits || 0;
+        const nextVisits = currentVisits + 1;
+        const nextTier = getNextLoyaltyTier(currentVisits);
+        this.clients[cIdx].totalVisits = nextVisits;
+        this.clients[cIdx].loyaltyTier = nextTier;
+
+        // Sync visit increment to Supabase in background
+        supabase
+          .from('clients')
+          .update({ total_visits: nextVisits, loyalty_tier: nextTier })
+          .eq('id', newFacture.clientId)
+          .then(logSyncError('clients'));
       }
     }
 
@@ -795,11 +880,14 @@ class FactureFlowDatabase {
 
   // ================= CREDIT NOTES (AVOIR) & SMART STOCK ROUTING =================
   public getCreditNotes(): CreditNote[] {
+    const clientMap = this._clientMap();
+    const userMap = this._userMap();
+    const factureMap = new Map(this.factures.map((f) => [f.id, f]));
     return this.creditNotes.map((cn) => ({
       ...cn,
-      facture: this.factures.find((f) => f.id === cn.factureId),
-      client: this.clients.find((c) => c.id === cn.clientId) || null,
-      approvedByUser: this.users.find((u) => u.id === cn.approvedByUserId) || null,
+      facture: factureMap.get(cn.factureId),
+      client: (cn.clientId ? clientMap.get(cn.clientId) : null) || null,
+      approvedByUser: (cn.approvedByUserId ? userMap.get(cn.approvedByUserId) : null) || null,
     }));
   }
 
@@ -1099,11 +1187,11 @@ class FactureFlowDatabase {
       .reduce((acc, f) => acc + f.totalAmount, 0);
     const prevMonthRevenue = this.factures
       .filter((f) => f.status !== 'returned' && f.createdAt.startsWith(prevMonthPrefix))
-      .reduce((acc, f) => acc + f.totalAmount, 0) || 5400; // Realistic historical baseline
+      .reduce((acc, f) => acc + f.totalAmount, 0);
 
     const momGrowthPercentage = prevMonthRevenue > 0
       ? ((currentMonthRevenue - prevMonthRevenue) / prevMonthRevenue) * 100
-      : 14.2;
+      : 0;
 
     // Hourly sales velocity (for peak staffing hours)
     const hourlyMap: { [hour: string]: { revenue: number; ordersCount: number } } = {
@@ -1257,11 +1345,11 @@ class FactureFlowDatabase {
     const yoySnapshot = this.dailySnapshots[0];
     const yoyValuationGrowth = yoySnapshot && yoySnapshot.totalRetailValuation > 0
       ? ((totalRetailValuation - yoySnapshot.totalRetailValuation) / yoySnapshot.totalRetailValuation) * 100
-      : 24.5;
+      : 0;
     const yoyStockGrowth = yoySnapshot && yoySnapshot.totalStockQty > 0
       ? ((totalStockQuantity - yoySnapshot.totalStockQty) / yoySnapshot.totalStockQty) * 100
-      : 18.2;
-    const yoySalesGrowth = 32.4;
+      : 0;
+    const yoySalesGrowth = 0;
 
     return {
       totalInventoryCost: Math.round(totalInventoryCost * 100) / 100,
@@ -1304,12 +1392,14 @@ class FactureFlowDatabase {
       yoyValuationGrowth: Math.round(yoyValuationGrowth * 10) / 10,
       yoySalesGrowth,
       yoyStockGrowth: Math.round(yoyStockGrowth * 10) / 10,
-      categoryValuation: Object.values(categoryMap).map((c) => ({
-        name: c.name,
-        cost: Math.round(c.cost * 100) / 100,
-        retail: Math.round(c.retail * 100) / 100,
-        count: c.count,
-      })),
+      categoryValuation: Object.values(categoryMap)
+        .filter((c) => c.count > 0)
+        .map((c) => ({
+          name: c.name,
+          cost: Math.round(c.cost * 100) / 100,
+          retail: Math.round(c.retail * 100) / 100,
+          count: c.count,
+        })),
       recentDailySnapshots: this.dailySnapshots,
     };
   }

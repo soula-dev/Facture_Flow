@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useDeferredValue } from 'react';
+import dynamic from 'next/dynamic';
 import {
   Boxes,
   Plus,
@@ -9,6 +10,7 @@ import {
   X,
   Tag,
   Loader2,
+  Camera,
 } from 'lucide-react';
 import { Product, Category } from '@/types';
 import { StockBadge } from '@/components/StockBadge';
@@ -17,6 +19,12 @@ import { WebpUploader } from '@/components/WebpUploader';
 import { ManagerPinModal } from '@/components/ManagerPinModal';
 import { useAuthStore } from '@/store/authStore';
 import { useI18nStore } from '@/store/i18nStore';
+
+// Code-split camera scanner to avoid loading html5-qrcode on initial inventory page load
+const QuickCameraScannerModal = dynamic(
+  () => import('@/components/QuickCameraScannerModal').then((m) => m.QuickCameraScannerModal),
+  { ssr: false }
+);
 
 // ─────────────────────────────────────────────────────────────
 // Add-New-Category Modal
@@ -205,8 +213,9 @@ function CategorySelect({
 // Main Page
 // ─────────────────────────────────────────────────────────────
 export default function InventoryPage() {
-  const { currentUser } = useAuthStore();
-  const { t, formatCurrency } = useI18nStore();
+  const currentUser = useAuthStore((s) => s.currentUser);
+  const t = useI18nStore((s) => s.t);
+  const formatCurrency = useI18nStore((s) => s.formatCurrency);
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [isCategoriesLoading, setIsCategoriesLoading] = useState(true);
@@ -216,6 +225,7 @@ export default function InventoryPage() {
 
   // Modals
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [isCameraScanOpen, setIsCameraScanOpen] = useState(false);
   const [isWriteOffModalOpen, setIsWriteOffModalOpen] = useState(false);
   const [selectedProductForWriteOff, setSelectedProductForWriteOff] = useState<Product | null>(null);
   const [writeOffQty, setWriteOffQty] = useState(1);
@@ -292,22 +302,31 @@ export default function InventoryPage() {
     setIsAddCategoryOpen(true);
   };
 
-  const filteredProducts = products.filter((p) => {
-    const matchesCat = !selectedCategory || p.categoryId === selectedCategory;
-    const matchesSearch =
-      searchQuery === '' ||
-      p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      p.sku.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (p.barcode && p.barcode.includes(searchQuery));
-    const matchesStock =
-      stockFilter === 'all'
-        ? true
-        : stockFilter === 'out'
-        ? p.quantitySellable <= 0
-        : p.quantitySellable <= p.minStockThreshold;
+  // Deferred non-blocking search filtering for 60fps typing responsiveness
+  const deferredSearchQuery = useDeferredValue(searchQuery);
 
-    return matchesCat && matchesSearch && matchesStock;
-  });
+  const filteredProducts = useMemo(() => {
+    const q = deferredSearchQuery.trim().toLowerCase();
+    return products.filter((p) => {
+      const matchesCat = !selectedCategory || p.categoryId === selectedCategory;
+      if (!matchesCat) return false;
+
+      const matchesStock =
+        stockFilter === 'all'
+          ? true
+          : stockFilter === 'out'
+          ? p.quantitySellable <= 0
+          : p.quantitySellable <= p.minStockThreshold;
+      if (!matchesStock) return false;
+
+      if (!q) return true;
+      return (
+        p.name.toLowerCase().includes(q) ||
+        p.sku.toLowerCase().includes(q) ||
+        (p.barcode && p.barcode.toLowerCase().includes(q))
+      );
+    });
+  }, [products, selectedCategory, stockFilter, deferredSearchQuery]);
 
   const handleCreateProduct = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -396,7 +415,7 @@ export default function InventoryPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 w-full sm:w-auto">
           <button
             onClick={() => {
               if (currentUser.role === 'cashier') {
@@ -405,7 +424,7 @@ export default function InventoryPage() {
                 setIsAddModalOpen(true);
               }
             }}
-            className="flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-semibold shadow-md shadow-indigo-600/30 transition"
+            className="w-full sm:w-auto flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-semibold shadow-md shadow-indigo-600/30 transition"
           >
             <Plus className="w-4 h-4" />
             {t.inventory.addProduct}
@@ -414,22 +433,22 @@ export default function InventoryPage() {
       </div>
 
       {/* Filter and Search Bar */}
-      <div className="flex flex-col md:flex-row items-center gap-3 bg-white dark:bg-zinc-900/90 p-4 rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-xs">
+      <div className="flex flex-col md:flex-row items-center gap-3 bg-white dark:bg-zinc-900/90 p-3 sm:p-4 rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-xs">
         <div className="relative flex-1 w-full">
-          <Search className="w-4 h-4 text-zinc-400 absolute start-3.5 top-2.5" />
+          <Search className="w-4 h-4 text-zinc-400 absolute start-3.5 top-3.5" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder={t.inventory.searchProducts}
-            className="w-full ps-10 pe-4 py-2 bg-zinc-50 dark:bg-zinc-800/60 border border-zinc-200 dark:border-zinc-700/60 rounded-xl text-xs text-zinc-800 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-indigo-500"
+            className="w-full ps-10 pe-4 py-2.5 min-h-[44px] bg-zinc-50 dark:bg-zinc-800/60 border border-zinc-200 dark:border-zinc-700/60 rounded-xl text-xs text-zinc-800 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-indigo-500"
           />
         </div>
 
         {/* Category Filter Select — with "+ Add New Category..." */}
-        <div className="relative w-full md:w-48">
+        <div className="relative w-full md:w-52">
           {isCategoriesLoading && (
-            <Loader2 className="w-3 h-3 animate-spin text-zinc-400 absolute end-3 top-2.5 pointer-events-none" />
+            <Loader2 className="w-3 h-3 animate-spin text-zinc-400 absolute end-3 top-3.5 pointer-events-none" />
           )}
           <CategorySelect
             value={selectedCategory}
@@ -437,18 +456,18 @@ export default function InventoryPage() {
             onChange={setSelectedCategory}
             onRequestAddNew={() => openAddCategory('filter')}
             placeholder={t.inventory.allCategories}
-            className="w-full py-2 px-3 bg-zinc-50 dark:bg-zinc-800/60 border border-zinc-200 dark:border-zinc-700/60 rounded-xl text-xs text-zinc-700 dark:text-zinc-200 focus:outline-none focus:border-indigo-500 appearance-auto"
+            className="w-full py-2.5 px-3 min-h-[44px] bg-zinc-50 dark:bg-zinc-800/60 border border-zinc-200 dark:border-zinc-700/60 rounded-xl text-xs text-zinc-700 dark:text-zinc-200 focus:outline-none focus:border-indigo-500 appearance-auto"
           />
         </div>
 
         {/* Stock Level Filter */}
-        <div className="flex bg-zinc-100 dark:bg-zinc-800 p-1 rounded-xl border border-zinc-200 dark:border-zinc-700/60 w-full md:w-auto shrink-0">
+        <div className="flex bg-zinc-100 dark:bg-zinc-800 p-1 rounded-xl border border-zinc-200 dark:border-zinc-700/60 w-full md:w-auto shrink-0 min-h-[44px]">
           {(['all', 'low', 'out'] as const).map((filter) => (
             <button
               key={filter}
               type="button"
               onClick={() => setStockFilter(filter)}
-              className={`flex-1 md:flex-none px-3 py-1 text-[11px] font-semibold rounded-lg capitalize transition ${
+              className={`flex-1 md:flex-none px-3.5 py-2 text-[11px] font-semibold rounded-lg capitalize transition flex items-center justify-center ${
                 stockFilter === filter
                   ? 'bg-white dark:bg-zinc-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
                   : 'text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-300'
@@ -635,16 +654,28 @@ export default function InventoryPage() {
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
-                    {t.inventory.barcode}
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="89345011"
-                    value={newProduct.barcode}
-                    onChange={(e) => setNewProduct({ ...newProduct, barcode: e.target.value })}
-                    className="w-full px-3 py-2 bg-zinc-800 border border-zinc-700 rounded-xl text-xs font-mono text-white focus:outline-none focus:border-indigo-500"
-                  />
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-[11px] font-semibold text-zinc-400">
+                      {t.inventory.barcode}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setIsCameraScanOpen(true)}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-400 hover:text-indigo-300 transition px-2 py-0.5 rounded-lg bg-indigo-500/10 border border-indigo-500/20 hover:bg-indigo-500/20"
+                    >
+                      <Camera className="w-3 h-3" />
+                      <span>📷 Scan Barcode</span>
+                    </button>
+                  </div>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      placeholder="89345011"
+                      value={newProduct.barcode}
+                      onChange={(e) => setNewProduct({ ...newProduct, barcode: e.target.value })}
+                      className="w-full px-3 py-2.5 min-h-[42px] bg-zinc-800 border border-zinc-700 rounded-xl text-xs font-mono text-white focus:outline-none focus:border-indigo-500"
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -888,6 +919,16 @@ export default function InventoryPage() {
         isOpen={isAddCategoryOpen}
         onClose={() => setIsAddCategoryOpen(false)}
         onCreated={handleCategoryCreated}
+      />
+
+      {/* Quick Camera Barcode Scanner Modal for Product Creation */}
+      <QuickCameraScannerModal
+        isOpen={isCameraScanOpen}
+        onClose={() => setIsCameraScanOpen(false)}
+        onBarcodeDetected={(scannedCode) => {
+          setNewProduct((prev) => ({ ...prev, barcode: scannedCode }));
+        }}
+        title="Scan Product Barcode"
       />
     </div>
   );

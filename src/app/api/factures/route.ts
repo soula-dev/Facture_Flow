@@ -41,7 +41,7 @@ export async function POST(req: NextRequest) {
     const resolvedHasTva = has_tva !== undefined ? Boolean(has_tva) : (hasTva !== undefined ? Boolean(hasTva) : true);
 
     if (userId) {
-      const actor = db.users.find((u) => u.id === userId);
+      const actor = db.getUserById(userId);
       if (actor && actor.role === 'stocker') {
         return NextResponse.json(
           { success: false, message: 'Forbidden: Stockers cannot create factures or execute sales' },

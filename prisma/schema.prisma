@@ -57,6 +57,10 @@ model Product {
   creditNoteItems    CreditNoteItem[]
   damagedLogs        DamagedStockLog[]
 
+  @@index([barcode])
+  @@index([sku])
+  @@index([categoryId])
+  @@index([createdAt])
   @@map("products")
 }
 
@@ -68,11 +72,16 @@ model Client {
   address     String?
   taxNumber   String?      @map("tax_number")
   balance     Float        @default(0.00)
+  loyaltyCode String?      @map("loyalty_code")
+  totalVisits Int          @default(0) @map("total_visits")
+  loyaltyTier String       @default("Standard") @map("loyalty_tier")
   createdAt   DateTime     @default(now()) @map("created_at")
 
   factures    Facture[]
   creditNotes CreditNote[]
 
+  @@index([loyaltyCode])
+  @@index([phone])
   @@map("clients")
 }
 
@@ -95,6 +104,9 @@ model Facture {
   items          FactureItem[]
   creditNotes    CreditNote[]
 
+  @@index([clientId])
+  @@index([createdAt])
+  @@index([status])
   @@map("factures")
 }
 
@@ -110,6 +122,8 @@ model FactureItem {
   discount   Float    @default(0.00)
   totalPrice Float    @map("total_price")
 
+  @@index([factureId])
+  @@index([productId])
   @@map("facture_items")
 }
 
@@ -128,6 +142,9 @@ model CreditNote {
 
   items             CreditNoteItem[]
 
+  @@index([factureId])
+  @@index([clientId])
+  @@index([createdAt])
   @@map("credit_notes")
 }
 
@@ -142,6 +159,8 @@ model CreditNoteItem {
   restockDestination String     @default("sellable") @map("restock_destination") // 'sellable' OR 'damaged'
   totalRefund        Float      @map("total_refund")
 
+  @@index([creditNoteId])
+  @@index([productId])
   @@map("credit_note_items")
 }
 
@@ -157,6 +176,8 @@ model DamagedStockLog {
   notes              String?
   createdAt          DateTime @default(now()) @map("created_at")
 
+  @@index([productId])
+  @@index([createdAt])
   @@map("damaged_stock_logs")
 }
 
@@ -172,6 +193,9 @@ model AuditLog {
   ipAddress  String?  @map("ip_address")
   createdAt  DateTime @default(now()) @map("created_at")
 
+  @@index([userId])
+  @@index([entityType])
+  @@index([createdAt])
   @@map("audit_logs")
 }
 
