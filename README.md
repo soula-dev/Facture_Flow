@@ -15,7 +15,7 @@
   A high-performance retail & warehouse SaaS platform inspired by Linear, Stripe, and Vercel for real-time inventory tracking, zero-latency barcode POS, automatic tiered loyalty rewards, default walk-in customer workflows, dynamic 19% TVA toggle controls, supplier purchase orders (Factures d'Achat), weighted average cost revaluation, dual A4 & thermal print outputs, and role-based access control (RBAC).
 </p>
 
-[Key Features](#-key-features) • [POS Keyboard Shortcuts](#-pos-keyboard-shortcuts) • [Tech Stack](#-tech-stack) • [Quick Start](#-quick-start) • [RBAC & Demo Credentials](#-rbac--demo-credentials) • [Database Schema](#-database-schema) • [API Reference](#-api-reference)
+[Key Features](#-key-features) • [POS Keyboard Shortcuts](#-pos-keyboard-shortcuts) • [Tech Stack](#-tech-stack) • [Quick Start](#-quick-start) • [Role-Based Access Control](#-role-based-access-control) • [Database Schema](#-database-schema) • [API Reference](#-api-reference)
 
 </div>
 
@@ -147,9 +147,10 @@ npm install
 
 # 3. Setup environment variables
 cp .env.example .env.local
+# Fill in NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY in .env.local
 
 # 4. Run database migrations (Supabase SQL Editor)
-# Execute supabase_schema.sql, supabase_loyalty_migration.sql, and supabase_barcode_index_migration.sql
+# Execute supabase_schema.sql, supabase_loyalty_migration.sql, supabase_suppliers_migration.sql, and supabase_barcode_index_migration.sql
 
 # 5. Start the development server
 npm run dev
@@ -159,16 +160,9 @@ Open [http://localhost:3000](http://localhost:3000) in your browser.
 
 ---
 
-## 🛡️ RBAC & Demo Credentials
+## 🛡️ Role-Based Access Control
 
-Switch roles directly via the top header switcher bar or test security verification modals:
-
-| Role | Primary Responsibility | Default User | Email | Password | PIN Code |
-|---|---|---|---|---|---|
-| **Admin** | System Overrides & Full Administration | SouL | `admin@factureflow.com` | `admin123` | `1111` |
-| **Manager** | Store Management & Overrides | SouL1 | `manager@factureflow.com` | `manager123` | `2222` |
-| **Cashier** | POS Sales & Customer Checkout | SouL2 | `cashier@factureflow.com` | `cashier123` | `3333` |
-| **Stocker** | Warehouse & Inventory Stocking | SouL3 | `stocker@factureflow.com` | `stocker123` | `4444` |
+The application enforces four role tiers (`Admin`, `Manager`, `Cashier`, `Stocker`) with PIN verification for sensitive actions and role-restricted API routes. Configure role accounts and PINs in your database seed or environment rather than using hardcoded defaults.
 
 ---
 
@@ -229,5 +223,5 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 ---
 
 <div align="center">
-  <sub>Built with ❤️ by the FactureFlow Engineering Team.</sub>
+  <sub>Built by <a href="https://github.com/SouL-Dev-exe">SouLa</a>.</sub>
 </div>
