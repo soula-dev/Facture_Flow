@@ -139,7 +139,7 @@ The POS terminal is built for complete keyboard-only cashier operation:
 
 ```bash
 # 1. Clone the repository
-git clone https://github.com/SouL-Dev-exe/Facture_Flow.git
+git clone https://github.com/soula-dev/Facture_Flow.git
 cd Facture_Flow
 
 # 2. Install dependencies
@@ -223,5 +223,5 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 ---
 
 <div align="center">
-  <sub>Built by <a href="https://github.com/SouL-Dev-exe">SouLa</a>.</sub>
+  <sub>Built by <a href="https://github.com/soula-dev">SouLa</a>.</sub>
 </div>
